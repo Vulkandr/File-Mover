@@ -27,7 +27,7 @@ Grab the latest release from the [Releases page](https://github.com/Vulkandr/Fil
 - **Installer** — installs to Program Files with a Start Menu shortcut, and uninstalls cleanly from *Settings → Apps*
 - **Portable** — a single exe, no installation. Run it from anywhere, including a USB drive
 
-Your saved profiles live in your user folder, independent of where the app itself is — they carry over regardless of which version you use.
+Your saved profiles live in `%APPDATA%\File Mover\`, independent of where the app itself is — they carry over regardless of which version you use.
 
 **Requirements:** Windows 10 or 11 (64-bit).
 

@@ -92,6 +92,7 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
-; The app's settings live in the user profile, not the install dir, so nothing
-; extra to clean here. Left as a placeholder in case that ever changes.
+; The app stores its profiles in %APPDATA%\File Mover\. Clean that up on uninstall
+; so nothing is left behind. {userappdata} resolves per-user.
+Type: filesandordirs; Name: "{userappdata}\{#MyAppName}"
 Type: dirifempty; Name: "{app}"

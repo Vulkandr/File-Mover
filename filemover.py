@@ -39,7 +39,13 @@ except ImportError:
     send2trash = None
 
 APP_NAME = "File Mover"
-CONFIG_FILE = os.path.join(os.path.expanduser("~"), ".filemover_config.json")
+
+# Settings live in %APPDATA%\File Mover\config.json - the conventional spot for
+# Windows app config. Falls back to the home directory on non-Windows systems.
+CONFIG_DIR = os.path.join(
+    os.environ.get("APPDATA") or os.path.expanduser("~"), APP_NAME
+)
+CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
 CHUNK_SIZE = 4 * 1024 * 1024  # 4 MB reads keep the bar smooth without thrashing the disk
 
 
@@ -900,6 +906,7 @@ class FileMoverApp:
         self._stash_current()
         cfg = {"profiles": self.profiles, "current": self.current_profile_name}
         try:
+            os.makedirs(CONFIG_DIR, exist_ok=True)
             with open(CONFIG_FILE, "w", encoding="utf-8") as f:
                 json.dump(cfg, f, indent=2)
         except OSError:
