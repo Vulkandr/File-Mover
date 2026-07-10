@@ -92,7 +92,37 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
-; The app stores its profiles in %APPDATA%\File Mover\. Clean that up on uninstall
-; so nothing is left behind. {userappdata} resolves per-user.
-Type: filesandordirs; Name: "{userappdata}\{#MyAppName}"
+; Profiles in %APPDATA%\File Mover\ are NOT removed here - the [Code] section
+; asks the user first. Only the install dir itself is cleaned up automatically.
 Type: dirifempty; Name: "{app}"
+
+[Code]
+// Ask before deleting the user's saved profiles. Someone uninstalling in order to
+// reinstall a newer build shouldn't silently lose their configuration, so this
+// defaults to keeping them: a silent uninstall, or closing the dialog, keeps the
+// folder. Only an explicit Yes removes it.
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  ConfigDir: String;
+begin
+  if CurUninstallStep = usPostUninstall then
+  begin
+    ConfigDir := ExpandConstant('{userappdata}\{#MyAppName}');
+
+    // Nothing saved yet - don't ask a pointless question.
+    if not DirExists(ConfigDir) then
+      Exit;
+
+    // Never prompt during an unattended/silent uninstall; keep the data.
+    if UninstallSilent() then
+      Exit;
+
+    if MsgBox('Also remove your saved File Mover profiles?' + #13#10 + #13#10 +
+              ConfigDir + #13#10 + #13#10 +
+              'Choose No to keep them for a future reinstall.',
+              mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+    begin
+      DelTree(ConfigDir, True, True, True);
+    end;
+  end;
+end;
