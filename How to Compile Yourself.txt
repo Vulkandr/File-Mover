@@ -1,0 +1,102 @@
+HOW TO COMPILE FILE MOVER YOURSELF
+==================================
+
+Everything you need is in this repository. The build produces both the portable
+exe and the installer in one go.
+
+
+REQUIREMENTS
+------------
+
+1. Python 3.9 or newer
+   https://www.python.org/downloads/
+   During installation, tick "Add python.exe to PATH".
+
+2. Inno Setup 6
+   https://jrsoftware.org/isdl.php
+   Only needed for the installer. Without it, the portable exe still builds and
+   the script tells you it skipped the installer step.
+
+
+BUILD DEPENDENCIES
+------------------
+
+Open PowerShell in this folder and run:
+
+    python -m pip install pyinstaller sv-ttk pywinstyles send2trash
+
+Use "python -m pip" rather than a bare "pip". If you have more than one Python
+installed, a bare "pip" can install into a different interpreter than the one
+that runs the app, and the build will fail with confusing "module not found"
+errors.
+
+
+BUILDING
+--------
+
+Double-click build.bat.
+
+Or, from PowerShell:
+
+    .\build.bat
+
+Both files land in:
+
+    Installer_Output\v<version>\
+        FM_Setup_v<version>.exe      <- the installer
+        FM_Portable_v<version>.exe   <- the standalone exe
+
+If Inno Setup is installed somewhere other than the default location:
+
+    .\build.ps1 -InnoCompiler "D:\Path\To\ISCC.exe"
+
+
+RUNNING WITHOUT BUILDING
+------------------------
+
+To just run the app from source:
+
+    python -m pip install sv-ttk pywinstyles send2trash
+    python filemover.py
+
+send2trash is what powers the Recycle Bin cleanup. Without it, that toggle
+refuses to turn on and tells you why, instead of falling back to a permanent
+delete.
+
+
+RELEASING A NEW VERSION
+-----------------------
+
+Edit version.txt, then rerun build.bat.
+
+That single file is the source of truth. It drives the installer filename, the
+Add/Remove Programs entry, and the version shown in the app's title bar.
+
+Do NOT change MyAppId in filemover.iss. That GUID is what lets a new installer
+recognise an existing install and upgrade it in place, rather than leaving two
+copies side by side.
+
+
+WHY TWO DIFFERENT BUILDS?
+-------------------------
+
+The portable exe uses PyInstaller's --onefile mode, because a portable app
+should be a single file you can drop on a USB stick.
+
+The installer packages an --onedir build instead. Onefile mode unpacks the whole
+app into %TEMP% on every launch, which is slow and occasionally trips antivirus.
+An installed app has a folder on disk anyway, so there's nothing to gain from
+onefile there.
+
+
+NOTES
+-----
+
+- app_icon.ico and the wizard\ folder are both optional. If either is missing,
+  the build still succeeds and simply uses default graphics. It will warn you.
+
+- build\ and dist\ are scratch folders. PyInstaller wipes and recreates them on
+  every run. Nothing in them needs keeping.
+
+- The finished exes are unsigned, so Windows SmartScreen will warn the first
+  time you run one. Click "More info" then "Run anyway".
