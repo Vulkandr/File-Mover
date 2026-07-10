@@ -1,3 +1,7 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 """File Mover - move or copy specific file types between folders.
 
 Filters by user-defined extensions, excludes files containing
@@ -121,8 +125,8 @@ class FileMoverApp:
             self.root.iconbitmap(resource_path("app_icon.ico"))
         except Exception:
             pass  # No icon bundled, or not on Windows
-        self.root.geometry("680x840")
-        self.root.minsize(620, 700)
+        self.root.geometry("680x880")
+        self.root.minsize(620, 740)
 
         self.source_var = tk.StringVar()
         self.dest_var = tk.StringVar()
@@ -131,6 +135,8 @@ class FileMoverApp:
         self.mode_var = tk.StringVar(value="move")  # "move" or "copy"
         self.structure_var = tk.StringVar(value="keep")  # "keep" or "flatten"
         self.cleanup_var = tk.StringVar(value="keep")  # "keep" or "delete"
+        # Opt-in fallback: hard-delete only when the Recycle Bin is unavailable.
+        self.force_delete_var = tk.BooleanVar(value=False)
 
         self.profiles = {}  # name -> settings dict
         self.current_profile_name = "Default"
@@ -228,6 +234,15 @@ class FileMoverApp:
         ttk.Radiobutton(row3, text="Delete leftover files (to Recycle Bin)", value="delete",
                         variable=self.cleanup_var,
                         command=self._on_cleanup_toggle).pack(side="left", padx=10, pady=(4, 10))
+        row4 = ttk.Frame(mode_frame)
+        row4.pack(fill="x")
+        self.force_delete_chk = ttk.Checkbutton(
+            row4,
+            text="If a folder has no Recycle Bin, delete permanently instead",
+            variable=self.force_delete_var,
+            command=self._on_force_delete_toggle,
+        )
+        self.force_delete_chk.pack(side="left", padx=(34, 10), pady=(0, 10))
 
         # Action buttons
         btn_frame = ttk.Frame(self.root)
@@ -380,7 +395,10 @@ class FileMoverApp:
     # ---------- Cleanup ----------
     def _on_cleanup_toggle(self):
         """Warn the first time the destructive option is picked; revert on Cancel."""
-        if self._loading or self.cleanup_var.get() != "delete":
+        if self._loading:
+            return
+        if self.cleanup_var.get() != "delete":
+            self._sync_force_delete_state()
             return
         if send2trash is None:
             messagebox.showerror(
@@ -389,6 +407,7 @@ class FileMoverApp:
                 "the Recycle Bin.\n\nInstall it with:\n    pip install send2trash",
             )
             self.cleanup_var.set("keep")
+            self._sync_force_delete_state()
             return
         confirmed = messagebox.askokcancel(
             f"{APP_NAME} - Warning",
@@ -404,6 +423,59 @@ class FileMoverApp:
         )
         if not confirmed:
             self.cleanup_var.set("keep")
+        self._sync_force_delete_state()
+
+    def _sync_force_delete_state(self):
+        """The fallback only makes sense when cleanup is armed. Grey it out otherwise,
+        and clear it so a disabled checkbox can never be silently 'on'."""
+        if self.cleanup_var.get() == "delete":
+            self.force_delete_chk.configure(state="normal")
+        else:
+            self.force_delete_var.set(False)
+            self.force_delete_chk.configure(state="disabled")
+
+    def _on_force_delete_toggle(self):
+        """Warn when enabling the permanent-delete fallback; revert on Cancel."""
+        if self._loading or not self.force_delete_var.get():
+            return
+        confirmed = messagebox.askokcancel(
+            f"{APP_NAME} - Permanent deletion",
+            "Delete permanently when no Recycle Bin is available\n\n"
+            "Some locations have no Recycle Bin - network shares and many removable "
+            "drives, for example. Normally File Mover leaves those leftover files "
+            "alone and logs an error.\n\n"
+            "With this enabled, those files are deleted PERMANENTLY instead. They do "
+            "not go anywhere. They cannot be recovered.\n\n"
+            "This only applies where the Recycle Bin is genuinely unavailable. "
+            "Everywhere else, leftovers still go to the Recycle Bin as normal.\n\n"
+            "Click OK to enable this option.",
+            icon="warning", default="cancel",
+        )
+        if not confirmed:
+            self.force_delete_var.set(False)
+
+    def _recycle_or_delete(self, path, label):
+        """Send `path` to the Recycle Bin. If that fails and the user opted in,
+        delete it permanently. Returns True on success. Raises nothing."""
+        try:
+            send2trash(os.path.abspath(path))
+            self._tlog(f"Recycled: {label}")
+            return True
+        except Exception as e:
+            if not self.force_delete_var.get():
+                self._tlog(f"ERROR recycling {label}: {e}")
+                return False
+            # Opt-in fallback, only reached when the Recycle Bin is unavailable.
+            try:
+                if os.path.isdir(path):
+                    os.rmdir(path)
+                else:
+                    os.remove(path)
+                self._tlog(f"PERMANENTLY DELETED (no Recycle Bin): {label}")
+                return True
+            except Exception as e2:
+                self._tlog(f"ERROR deleting {label}: {e2}")
+                return False
 
     def _delete_leftovers(self, source, dest, protected):
         """Send every file under source to the Recycle Bin except those in `protected`
@@ -425,13 +497,10 @@ class FileMoverApp:
                 rel = os.path.relpath(full, source)
                 if rel in protected:
                     continue
-                try:
-                    send2trash(os.path.abspath(full))
+                if self._recycle_or_delete(full, rel):
                     files_deleted += 1
-                    self._tlog(f"Recycled: {rel}")
-                except Exception as e:
+                else:
                     errors += 1
-                    self._tlog(f"ERROR recycling {rel}: {e}")
 
         # Recycle empty folders bottom-up (never the source root itself)
         for dirpath, dirnames, filenames in os.walk(source, topdown=False):
@@ -439,12 +508,14 @@ class FileMoverApp:
                 continue
             try:
                 if not os.listdir(dirpath):
-                    send2trash(os.path.abspath(dirpath))
-                    dirs_deleted += 1
-                    self._tlog(f"Recycled empty folder: {os.path.relpath(dirpath, source)}")
-            except Exception as e:
+                    label = os.path.relpath(dirpath, source)
+                    if self._recycle_or_delete(dirpath, f"{label} (empty folder)"):
+                        dirs_deleted += 1
+                    else:
+                        errors += 1
+            except OSError as e:
                 errors += 1
-                self._tlog(f"ERROR recycling {dirpath}: {e}")
+                self._tlog(f"ERROR reading {dirpath}: {e}")
 
         return files_deleted, dirs_deleted, errors
 
@@ -481,6 +552,9 @@ class FileMoverApp:
                 self._log(f"  {name}")
             if leftovers:
                 self._log("Any folders left empty afterwards would also be recycled.")
+                if self.force_delete_var.get():
+                    self._log("Where no Recycle Bin exists, these would be "
+                              "PERMANENTLY DELETED instead.")
             else:
                 self._log("  (nothing left over to delete)")
 
@@ -510,6 +584,9 @@ class FileMoverApp:
         if cleanup:
             confirm_msg += ("\n\nAll remaining files in the source folder will then be "
                             "sent to the Recycle Bin. File Mover cannot undo this.")
+            if self.force_delete_var.get():
+                confirm_msg += ("\n\nWhere no Recycle Bin is available, those files will "
+                                "be PERMANENTLY DELETED and cannot be recovered.")
         if not messagebox.askyesno(APP_NAME, confirm_msg):
             return
 
@@ -697,6 +774,7 @@ class FileMoverApp:
             "mode": self.mode_var.get(),
             "structure": self.structure_var.get(),
             "cleanup": self.cleanup_var.get(),
+            "force_delete": bool(self.force_delete_var.get()),
         }
 
     def _apply_settings(self, settings):
@@ -708,7 +786,9 @@ class FileMoverApp:
         self.mode_var.set(settings.get("mode", "move"))
         self.structure_var.set(settings.get("structure", "keep"))
         self.cleanup_var.set(settings.get("cleanup", "keep"))
+        self.force_delete_var.set(bool(settings.get("force_delete", False)))
         self._loading = False
+        self._sync_force_delete_state()
 
     def _refresh_profile_combo(self):
         names = sorted(self.profiles.keys())
@@ -751,7 +831,7 @@ class FileMoverApp:
         self._stash_current()
         self.profiles[name] = {"source": "", "dest": "", "types": "",
                                "keywords": "", "mode": "move", "structure": "keep",
-                               "cleanup": "keep"}
+                               "cleanup": "keep", "force_delete": False}
         self.current_profile_name = name
         self._apply_settings(self.profiles[name])
         self._refresh_profile_combo()
